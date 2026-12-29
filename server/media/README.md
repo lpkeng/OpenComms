@@ -5,6 +5,7 @@ Hold-to-talk voice between phones and computers, in the browser. It is a prototy
 - Audio is Opus over WebRTC. The relay forwards each talker's packets without re-encoding, never back to the talker, and each listener hears at most the 3 most recent talkers.
 - One access code for everyone. Channels come from a setting.
 - Two private test channels: **Loopback live** plays you to yourself as you talk (use headphones), and **Loopback replay** plays it back when you let go.
+- **Stats** shows delay, loss, jitter, data use and the route, with a button to copy them. Estimated voice delay is the round trip, plus the playback buffer, plus one 20 ms audio frame. It leaves out the phone's own mic, speaker and Bluetooth delay.
 - The page must stay open with the screen on. iOS stops the mic when the phone locks.
 
 Not yet: beltpack UDP audio, channels and people from the portal's comms plan, separate logins, talker priority.

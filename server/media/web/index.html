@@ -21,9 +21,16 @@
       <header>
         <strong id="status" role="status">Connecting…</strong>
         <span id="link"></span>
+        <button id="statsToggle" aria-expanded="false" aria-controls="stats">Stats</button>
         <button id="leave">Leave</button>
       </header>
       <ul id="channels"></ul>
+      <section id="stats" aria-label="Stats" hidden>
+        <svg id="graph" viewBox="0 0 120 40" preserveAspectRatio="none" aria-hidden="true"><polyline id="graphLine" /></svg>
+        <p id="graphLabel"></p>
+        <dl id="metrics"></dl>
+        <button id="copyStats">Copy stats</button>
+      </section>
       <button id="sound" hidden>Tap to turn on sound</button>
       <button id="ptt" disabled><b id="pttState">Hold to talk</b><span id="pttChannel"></span></button>
     </main>

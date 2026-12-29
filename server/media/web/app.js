@@ -83,7 +83,11 @@ async function startAudio() {
   conn.onconnectionstatechange = () => {
     if (conn !== pc) return;
     audioUp = conn.connectionState === 'connected';
-    if (audioUp) status('Connected');
+    if (audioUp) {
+      status('Connected');
+      if (stats.up) stats.drops++;
+      stats.up = true;
+    }
     else release();
     if (conn.connectionState === 'failed') sock.close();
     render();
@@ -148,6 +152,7 @@ async function keepAwake() {
 function press() {
   if (held || !audioUp) return;
   held = true;
+  stats.press = performance.now();
   clearTimeout(tail);
   mic.enabled = true;
   send({ type: 'talk', channel: selected });
@@ -157,6 +162,7 @@ function press() {
 function release() {
   if (!held) return;
   held = false;
+  stats.press = null;
   render();
   clearTimeout(tail);
   tail = setTimeout(() => {
@@ -177,6 +183,10 @@ function el(tag, props, ...kids) {
 function render() {
   const mine = users.find((u) => u.id === me);
   const onAir = held && mine?.talk != null;
+  if (onAir && stats.press != null) {
+    stats.presses = [...stats.presses, performance.now() - stats.press].slice(-20);
+    stats.press = null;
+  }
   const ptt = $('ptt');
   ptt.disabled = !audioUp;
   ptt.classList.toggle('opening', held && !onAir);
@@ -213,14 +223,101 @@ function choose(id) {
   render();
 }
 
-setInterval(async () => {
-  if (!audioUp || !pc) return;
-  let rtt;
-  for (const s of (await pc.getStats()).values()) {
-    if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime != null) rtt = s.currentRoundTripTime;
+/* Stats */
+const HISTORY = 60; // seconds
+const fresh = () => ({ rtts: [], last: null, buffer: null, press: null, presses: [], joinedAt: Date.now(), drops: 0, rows: [] });
+let stats = fresh();
+const ms = (v) => (v == null ? '–' : `${Math.round(v)} ms`);
+const mean = (list) => list.reduce((a, v) => a + v, 0) / list.length;
+const percent = (lost, total) => (total > 0 ? `${((100 * lost) / total).toFixed(1)}% (${lost} of ${total})` : '–');
+const level = (v) => (v == null ? '–' : v < 0.001 ? 'Silent' : `${Math.round(20 * Math.log10(v))} dB`);
+
+function route(address, protocol) {
+  if (!address) return '–';
+  const [a, b] = address.split('.').map(Number);
+  const via = a === 100 && b >= 64 && b < 128 ? 'Tailscale'
+    : a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b < 32) ? 'Local address' : 'Direct';
+  return `${via}, ${(protocol ?? 'udp').toUpperCase()}`;
+}
+
+async function sample() {
+  const conn = pc;
+  if (!audioUp || !conn) return;
+  const all = [...(await conn.getStats()).values()];
+  if (conn !== pc || !audioUp) return;
+  const of = (type) => all.filter((s) => s.type === type);
+  const sum = (list, key) => list.reduce((n, s) => n + (s[key] ?? 0), 0);
+
+  const pair = of('candidate-pair').find((s) => s.nominated && s.state === 'succeeded');
+  const remote = pair && of('remote-candidate').find((s) => s.id === pair.remoteCandidateId);
+  const incoming = of('inbound-rtp');
+  const outgoing = of('outbound-rtp');
+  const report = of('remote-inbound-rtp')[0]; // what the server says arrived
+  const now = {
+    at: performance.now(),
+    conn,
+    sent: sum(outgoing, 'bytesSent'),
+    got: sum(incoming, 'bytesReceived'),
+    delay: sum(incoming, 'jitterBufferDelay'),
+    emitted: sum(incoming, 'jitterBufferEmittedCount'),
+  };
+  const before = stats.last?.conn === conn ? stats.last : null;
+  stats.last = now;
+
+  const rtt = pair?.currentRoundTripTime != null ? pair.currentRoundTripTime * 1000 : null;
+  if (rtt != null) stats.rtts = [...stats.rtts, rtt].slice(-HISTORY);
+  if (before && now.emitted > before.emitted) {
+    stats.buffer = (1000 * (now.delay - before.delay)) / (now.emitted - before.emitted);
   }
-  if (audioUp && rtt != null) $('link').textContent = `${Math.round(rtt * 1000)} ms round trip`;
-}, 2000);
+  const rate = (key) => (before ? `${Math.max(0, Math.round((8 * (now[key] - before[key])) / (now.at - before.at)))} kbit/s` : '–');
+  const heard = incoming.filter((s) => s.packetsReceived > 0);
+  const lost = Math.max(0, sum(heard, 'packetsLost'));
+  const sentPackets = sum(outgoing, 'packetsSent');
+  const repaired = sum(heard, 'concealedSamples') - sum(heard, 'silentConcealedSamples');
+  const mins = Math.floor((Date.now() - stats.joinedAt) / 60000);
+
+  stats.rows = [
+    ['Estimated voice delay', rtt != null && stats.buffer != null ? ms(rtt + stats.buffer + 20) : 'After you hear audio'],
+    ['Round trip to server', ms(rtt)],
+    ['Playback buffer', ms(stats.buffer)],
+    ['Press to on air', stats.presses.length ? `${ms(stats.presses.at(-1))} (average ${ms(mean(stats.presses))})` : 'After you talk'],
+    ['Jitter, incoming', heard.length ? ms(Math.max(...heard.map((s) => (s.jitter ?? 0) * 1000))) : '–'],
+    ['Lost, incoming', percent(lost, lost + sum(heard, 'packetsReceived'))],
+    ['Lost, outgoing', report && sentPackets ? percent(Math.max(0, report.packetsLost ?? 0), sentPackets) : '–'],
+    ['Gaps filled in', heard.length ? ms((1000 * Math.max(0, repaired)) / 48000) : '–'],
+    ['Data up', rate('sent')],
+    ['Data down', rate('got')],
+    ['Data used', `${((now.sent + now.got) / 1e6).toFixed(2)} MB`],
+    ['Mic level', mic?.enabled ? level(of('media-source')[0]?.audioLevel) : 'Mic off'],
+    ['Route', route(remote?.address ?? remote?.ip, remote?.protocol)],
+    ['Reconnects', String(stats.drops)],
+    ['Time in', mins < 1 ? 'Under a minute' : `${mins} min`],
+  ];
+  if (rtt != null) $('link').textContent = ms(rtt);
+  if (!$('stats').hidden) drawStats();
+}
+
+function rttSummary() {
+  const r = stats.rtts;
+  return r.length ? `Round trip, last ${r.length} s: low ${ms(Math.min(...r))}, average ${ms(mean(r))}, high ${ms(Math.max(...r))}` : 'Waiting for the first reading';
+}
+
+function drawStats() {
+  const top = Math.max(50, ...stats.rtts);
+  const x0 = HISTORY - stats.rtts.length;
+  $('graphLine').setAttribute('points', stats.rtts.map((v, i) => `${((x0 + i) * 120) / (HISTORY - 1)},${38 - (v / top) * 36}`).join(' '));
+  $('graphLabel').textContent = rttSummary();
+  $('metrics').replaceChildren(...stats.rows.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))));
+}
+
+function showStats(on) {
+  $('stats').hidden = !on;
+  $('channels').hidden = on;
+  $('statsToggle').setAttribute('aria-expanded', on);
+  if (on) drawStats();
+}
+
+setInterval(() => sample().catch(() => {}), 1000);
 
 /* Events */
 $('join').addEventListener('submit', async (e) => {
@@ -241,8 +338,17 @@ $('join').addEventListener('submit', async (e) => {
     return;
   }
   joined = true;
+  stats = fresh();
   keepAwake();
   connect();
+});
+$('statsToggle').addEventListener('click', () => showStats($('stats').hidden));
+$('copyStats').addEventListener('click', async () => {
+  const text = [`OpenComms stats, ${new Date().toLocaleString()}`, rttSummary(), ...stats.rows.map(([k, v]) => `${k}: ${v}`), navigator.userAgent].join('\n');
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); } catch { ok = false; }
+  $('copyStats').textContent = ok ? 'Copied' : 'Could not copy';
+  setTimeout(() => ($('copyStats').textContent = 'Copy stats'), 1500);
 });
 $('leave').addEventListener('click', () => leave());
 $('sound').addEventListener('click', () => {
