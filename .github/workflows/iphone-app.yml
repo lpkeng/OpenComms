@@ -47,6 +47,8 @@ jobs:
             xcrun simctl launch --stdout="$RUNNER_TEMP/app.out" --stderr="$RUNNER_TEMP/app.log" "$ID" org.opencomms.talk
           sleep 16
           xcrun simctl io "$ID" screenshot "$RUNNER_TEMP/onair.png"
+          sips -Z 700 -s format jpeg -s formatOptions 50 "$RUNNER_TEMP/onair.png" --out "$RUNNER_TEMP/onair.jpg" > /dev/null
+          echo "SHOT $(base64 -i "$RUNNER_TEMP/onair.jpg" | tr -d '\n')"
           sleep 8
           echo '--- app'; grep OCLOG "$RUNNER_TEMP/app.log" || tail -50 "$RUNNER_TEMP/app.log"
           echo '--- relay'; cat "$RUNNER_TEMP/relay.log"
@@ -63,6 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         board: [esp32s3, esp32c6, esp32]
     steps:
