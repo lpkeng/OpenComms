@@ -2,7 +2,7 @@
 
 Firmware for an ESP32 board with Bluetooth LE (ESP32, S3, C3 or C6) that acts as the talk button for the [iPhone app](../../ios).
 
-- Open `ptt-button.ino` in the Arduino IDE with Espressif's ESP32 boards installed. Set **Partition Scheme** to **Huge APP**, then upload.
+- Open `ptt-button.ino` in the Arduino IDE with Espressif's ESP32 boards installed, **version 3.3.x** (version 4 dropped the Bluetooth library this uses). Set **Partition Scheme** to **Huge APP**, then upload.
 - The board's own **BOOT** button works as a talk button straight away. To use your own switch, wire it between **GPIO 4** and **GND**, or change `PTT_PIN`.
 - In the app, open the **...** menu, choose **Talk button** and pick **OpenComms PTT**. Don't pair it in the iPhone's Bluetooth settings.
 

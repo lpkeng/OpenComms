@@ -4,12 +4,10 @@
 // Notifies one byte to the iPhone app: 1 pressed, 0 released.
 // Wire the switch between PTT_PIN and GND. The board's own BOOT button works
 // too, so you can try it with nothing wired up.
+// Needs version 3.3 of Espressif's ESP32 core. Version 4 has no BLE library.
+#include <BLE2902.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
-#if __has_include(<BLE2902.h>)
-#include <BLE2902.h>  // removed in version 4 of the ESP32 core, which adds it by itself
-#define ADD_2902
-#endif
 
 #define SERVICE_UUID "7b1a0001-5c0d-4e0b-9c1e-0c0a4f50454e"
 #define STATE_UUID "7b1a0002-5c0d-4e0b-9c1e-0c0a4f50454e"
@@ -38,9 +36,7 @@ void setup() {
   server->setCallbacks(new Link());
   BLEService *service = server->createService(SERVICE_UUID);
   state = service->createCharacteristic(STATE_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
-#ifdef ADD_2902
   state->addDescriptor(new BLE2902());
-#endif
   uint8_t up = 0;
   state->setValue(&up, 1);
   service->start();
