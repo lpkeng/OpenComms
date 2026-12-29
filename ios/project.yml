@@ -1,0 +1,46 @@
+name: OpenComms
+options:
+  bundleIdPrefix: org.opencomms
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+packages:
+  WebRTC:
+    url: https://github.com/stasel/WebRTC
+    exactVersion: 157.0.0
+targets:
+  OpenComms:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: WebRTC
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.opencomms.talk
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        ENABLE_BITCODE: NO
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: OpenComms
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio, bluetooth-central]
+        NSMicrophoneUsageDescription: Your voice is sent to your team only while you hold a talk button.
+        NSBluetoothAlwaysUsageDescription: Used to connect your Bluetooth talk button.
+        NSLocalNetworkUsageDescription: Used to reach your OpenComms server when it is on the same network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+schemes:
+  OpenComms:
+    build:
+      targets:
+        OpenComms: all
+    run:
+      config: Debug

@@ -1,0 +1,75 @@
+name: iPhone app
+on:
+  push:
+    paths: [ios/**, firmware/ptt-button/**, server/media/**, .github/workflows/iphone-app.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iphone-app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+        working-directory: ios
+      - name: Build for iPhone
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project OpenComms.xcodeproj -scheme OpenComms -configuration Release \
+            -destination generic/platform=iOS -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | xcbeautify --renderer github-actions
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/OpenComms.app Payload/
+          test -d Payload/OpenComms.app/Frameworks/WebRTC.framework
+          /usr/libexec/PlistBuddy -c 'Print UIBackgroundModes' Payload/OpenComms.app/Info.plist
+          zip -qry OpenComms.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenComms-ipa
+          path: ios/OpenComms.ipa
+      - name: Try it in a simulator against the relay
+        run: |
+          set -o pipefail
+          (cd server/media && npm ci --omit=dev --no-audit --no-fund)
+          (cd server/media && OC_ACCESS_CODE=simulator node src/index.js > "$RUNNER_TEMP/relay.log" 2>&1 &)
+          cd ios
+          xcodebuild -project OpenComms.xcodeproj -scheme OpenComms -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | xcbeautify --renderer github-actions
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print(next(d['udid'] for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if 'iPhone' in d['name']))")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/OpenComms.app
+          xcrun simctl privacy "$ID" grant microphone org.opencomms.talk
+          SIMCTL_CHILD_OC_TEST_SERVER=http://127.0.0.1:8090 SIMCTL_CHILD_OC_TEST_CODE=simulator \
+            xcrun simctl launch --stdout="$RUNNER_TEMP/app.out" --stderr="$RUNNER_TEMP/app.log" "$ID" org.opencomms.talk
+          sleep 16
+          xcrun simctl io "$ID" screenshot "$RUNNER_TEMP/onair.png"
+          sleep 8
+          echo '--- app'; grep OCLOG "$RUNNER_TEMP/app.log" || tail -50 "$RUNNER_TEMP/app.log"
+          echo '--- relay'; cat "$RUNNER_TEMP/relay.log"
+          grep -q 'OCLOG On air' "$RUNNER_TEMP/app.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator
+          path: |
+            ${{ runner.temp }}/*.png
+            ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+  button:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        board: [esp32s3, esp32c6, esp32]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - run: |
+          arduino-cli config init --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli compile --fqbn esp32:esp32:${{ matrix.board }}:PartitionScheme=huge_app firmware/ptt-button
