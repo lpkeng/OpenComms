@@ -189,16 +189,18 @@ function render() {
       const talking = users.filter((u) => u.id !== me && u.talk === c.id).map((u) => u.name);
       const here = users.filter((u) => u.id !== me && u.listen.includes(c.id)).map((u) => u.name);
       const hears = !!mine?.listen.includes(c.id);
+      const note = c.loop === 'live' ? 'Hear yourself as you talk. Use headphones'
+        : mine?.replaying ? 'Playing back…' : 'Plays back when you let go, 30 seconds at most';
       const pick = el('button', { className: 'pick', onclick: () => choose(c.id) },
         el('b', { textContent: c.name }),
-        el('span', { textContent: talking.length ? `${talking.join(', ')} talking` : here.length ? here.join(', ') : 'No one else listening' }));
+        el('span', { textContent: c.loop ? note : talking.length ? `${talking.join(', ')} talking` : here.length ? here.join(', ') : 'No one else listening' }));
       pick.setAttribute('aria-pressed', c.id === selected);
       const hear = el('button', { className: 'hear', textContent: hears ? 'Listening' : 'Muted', onclick: () => send({ type: 'listen', channel: c.id, on: !hears }) });
       hear.setAttribute('aria-pressed', hears);
       hear.setAttribute('aria-label', `Listen to ${c.name}`);
-      const li = el('li', {}, pick, hear);
+      const li = el('li', {}, pick, ...(c.loop ? [] : [hear]));
       li.classList.toggle('on', c.id === selected);
-      li.classList.toggle('live', talking.length > 0 && hears);
+      li.classList.toggle('live', c.loop === 'replay' ? !!mine?.replaying : talking.length > 0 && hears);
       return li;
     }),
   );
@@ -207,7 +209,7 @@ function render() {
 function choose(id) {
   if (held) return;
   selected = id;
-  send({ type: 'listen', channel: id, on: true });
+  if (!channels.find((c) => c.id === id)?.loop) send({ type: 'listen', channel: id, on: true });
   render();
 }
 
@@ -231,9 +233,11 @@ $('join').addEventListener('submit', async (e) => {
   $('go').disabled = true;
   try {
     await openMic();
-  } catch {
+  } catch (err) {
     $('go').disabled = false;
-    $('joinError').textContent = 'Allow the microphone for this site, then try again.';
+    $('joinError').textContent = err.name === 'NotAllowedError'
+      ? 'The microphone is blocked. Allow it for this site, and for this browser in your phone settings, then try again.'
+      : `The microphone did not start (${err.name}: ${err.message}).`;
     return;
   }
   joined = true;

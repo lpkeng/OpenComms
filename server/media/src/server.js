@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { MediaStreamTrack, RTCPeerConnection, RTCRtpCodecParameters } from 'werift';
 import { WebSocketServer } from 'ws';
-import { Hub, MAX_TALKERS, Slot } from './hub.js';
+import { Hub, LOOPBACK, MAX_TALKERS, Slot } from './hub.js';
 
 const WEB = new URL('../web/', import.meta.url);
 const FILES = {
@@ -32,7 +32,7 @@ function localAddresses() {
 }
 
 export function startServer({ port = 8090, code, channels, udpPorts = [40000, 40100], addresses = [], log = console.log }) {
-  const hub = new Hub(channels);
+  const hub = new Hub([...channels, ...LOOPBACK]);
   const secret = digest(code);
   let nextTry = 0; // wrong codes are limited to one a second, across everyone
 
@@ -63,6 +63,7 @@ export function startServer({ port = 8090, code, channels, udpPorts = [40000, 40
     const msg = { type: 'state', users: hub.snapshot() };
     for (const c of hub.clients) send(c, msg);
   };
+  hub.onChange = broadcast;
 
   async function connectAudio(client, sdp) {
     const opus = new RTCRtpCodecParameters({
@@ -119,7 +120,7 @@ export function startServer({ port = 8090, code, channels, udpPorts = [40000, 40
     const client = { id: randomUUID(), name, ws };
     hub.add(client);
     if (Array.isArray(msg.listen)) {
-      client.listen = new Set(msg.listen.filter((c) => hub.has(c)));
+      client.listen = new Set(msg.listen.filter((c) => hub.has(c) && !hub.find(c).loop));
     }
     log(`${name} joined`);
     send(client, { type: 'welcome', id: client.id, channels: hub.channels });

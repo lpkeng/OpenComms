@@ -3,6 +3,14 @@
 // carries which talker. No networking in here, so it can be tested alone.
 
 export const MAX_TALKERS = 3;
+const REPLAY_MAX = 1500; // packets kept for the replay loopback, 30 s at 20 ms
+const REPLAY_WAIT_MS = 300;
+
+/** Private test channels: each person only ever hears themselves. */
+export const LOOPBACK = [
+  { id: 'loop-live', name: 'Loopback live', loop: 'live' },
+  { id: 'loop-replay', name: 'Loopback replay', loop: 'replay' },
+];
 const CLOCK = 48000; // Opus RTP clock
 
 /** One outgoing audio stream to a listener. Successive talkers share it, so
@@ -50,10 +58,15 @@ export class Hub {
     this.channels = channels;
     this.clients = new Set();
     this.clock = 0;
+    this.onChange = () => {};
+  }
+
+  find(channel) {
+    return this.channels.find((c) => c.id === channel);
   }
 
   has(channel) {
-    return this.channels.some((c) => c.id === channel);
+    return !!this.find(channel);
   }
 
   add(client) {
@@ -61,12 +74,15 @@ export class Hub {
     client.talk = null;
     client.talkSince = 0;
     client.slots = [];
+    client.recording = [];
+    client.replaying = false;
     this.clients.add(client);
   }
 
   remove(client) {
     if (!this.clients.delete(client)) return;
     client.talk = null;
+    this.stopReplay(client);
     this.rebalance();
   }
 
@@ -76,7 +92,7 @@ export class Hub {
   }
 
   setListen(client, channel, on) {
-    if (!this.has(channel)) return false;
+    if (!this.has(channel) || this.find(channel).loop) return false;
     if (on) client.listen.add(channel);
     else client.listen.delete(channel);
     this.rebalance();
@@ -87,17 +103,58 @@ export class Hub {
   setTalk(client, channel) {
     if (channel !== null && !this.has(channel)) return false;
     if (client.talk === channel) return true;
+    const replay = channel === null && this.find(client.talk)?.loop === 'replay';
+    this.stopReplay(client);
     client.talk = channel;
     client.talkSince = ++this.clock;
+    if (replay && client.recording.length) this.startReplay(client);
+    else client.recording = [];
     this.rebalance();
     return true;
   }
 
-  /** Give every listener their most recent talkers, never themselves. */
+  /** Play a recording back to the person who made it, at its original pace. */
+  startReplay(client) {
+    const packets = client.recording;
+    client.recording = [];
+    client.replaying = true;
+    const first = packets[0].header.timestamp;
+    const begin = performance.now() + REPLAY_WAIT_MS;
+    let i = 0;
+    const step = () => {
+      const now = performance.now();
+      const due = (p) => begin + ((p.header.timestamp - first) | 0) / (CLOCK / 1000);
+      while (i < packets.length && due(packets[i]) <= now) {
+        for (const s of client.slots) if (s.from === client) s.forward(packets[i], now);
+        i++;
+      }
+      if (i < packets.length) {
+        client.replayTimer = setTimeout(step, Math.max(1, due(packets[i]) - performance.now()));
+      } else {
+        this.stopReplay(client);
+        this.rebalance();
+        this.onChange();
+      }
+    };
+    client.replayTimer = setTimeout(step, REPLAY_WAIT_MS);
+  }
+
+  stopReplay(client) {
+    clearTimeout(client.replayTimer);
+    client.replaying = false;
+  }
+
+  hears(listener, talker) {
+    const loop = this.find(talker.talk)?.loop;
+    if (talker === listener) return loop === 'live' || talker.replaying;
+    return !loop && listener.listen.has(talker.talk);
+  }
+
+  /** Give every listener their most recent talkers. Only loopback plays you to yourself. */
   rebalance() {
-    const talkers = [...this.clients].filter((c) => c.talk !== null).sort((a, b) => b.talkSince - a.talkSince);
+    const talkers = [...this.clients].filter((c) => c.talk !== null || c.replaying).sort((a, b) => b.talkSince - a.talkSince);
     for (const listener of this.clients) {
-      const want = talkers.filter((t) => t !== listener && listener.listen.has(t.talk)).slice(0, listener.slots.length);
+      const want = talkers.filter((t) => this.hears(listener, t)).slice(0, listener.slots.length);
       for (const s of listener.slots) if (s.from && !want.includes(s.from)) s.from = null;
       for (const t of want) {
         if (listener.slots.some((s) => s.from === t)) continue;
@@ -109,12 +166,16 @@ export class Hub {
   /** Audio from a client. Dropped unless their key is down. */
   audio(client, pkt) {
     if (client.talk === null) return;
+    if (this.find(client.talk).loop === 'replay') {
+      if (client.recording.length < REPLAY_MAX) client.recording.push(pkt);
+      return;
+    }
     for (const listener of this.clients) {
       for (const s of listener.slots) if (s.from === client) s.forward(pkt);
     }
   }
 
   snapshot() {
-    return [...this.clients].map((c) => ({ id: c.id, name: c.name, listen: [...c.listen], talk: c.talk }));
+    return [...this.clients].map((c) => ({ id: c.id, name: c.name, listen: [...c.listen], talk: c.talk, replaying: c.replaying }));
   }
 }

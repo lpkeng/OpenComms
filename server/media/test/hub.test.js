@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Hub, Slot } from '../src/hub.js';
+import { Hub, LOOPBACK, Slot } from '../src/hub.js';
 
 const pkt = (sequenceNumber, timestamp) => ({ header: { sequenceNumber, timestamp } });
 function setup(names) {
-  const hub = new Hub([{ id: 1, name: 'Pit' }, { id: 2, name: 'Driver' }]);
+  const hub = new Hub([{ id: 1, name: 'Pit' }, { id: 2, name: 'Driver' }, ...LOOPBACK]);
   return [hub, ...names.map((name) => {
     const c = { id: name, name, heard: [] };
     hub.add(c);
@@ -67,4 +67,35 @@ test('sequence and timestamps stay continuous across talkers and wraparound', ()
   assert.deepEqual(out.map((o) => o[2]), [true, false, false, true]);
   assert.equal(out[2][1] - out[1][1], 960);
   assert.equal(out[3][1] - out[2][1], 48000); // one second of silence
+});
+
+test('live loopback is heard only by the talker', () => {
+  const [hub, a, b] = setup(['a', 'b']);
+  assert.equal(hub.setListen(b, 'loop-live', true), false);
+  hub.setTalk(a, 'loop-live');
+  hub.audio(a, pkt(1, 0));
+  assert.equal(a.heard.length, 1);
+  assert.equal(b.heard.length, 0);
+});
+
+test('replay loopback plays back after release, and a new press cancels it', async () => {
+  const [hub, a, b] = setup(['a', 'b']);
+  const done = new Promise((r) => (hub.onChange = r));
+  const say = () => {
+    hub.setTalk(a, 'loop-replay');
+    for (let i = 0; i < 5; i++) hub.audio(a, pkt(i, i * 960));
+  };
+  say();
+  assert.equal(a.heard.length, 0);
+  hub.setTalk(a, null);
+  await done;
+  assert.equal(a.heard.length, 5);
+  assert.equal(b.heard.length, 0);
+  assert.deepEqual(hearing(a), []);
+  say();
+  hub.setTalk(a, null);
+  hub.setTalk(a, 1);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(a.heard.length, 5);
+  assert.deepEqual(hearing(b), ['a']);
 });
