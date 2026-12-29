@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f1115" />
+    <title>OpenComms Talk</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <form id="join">
+      <h1>OpenComms Talk</h1>
+      <label>Your name <input id="name" maxlength="24" autocomplete="nickname" required /></label>
+      <label>Access code <input id="code" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" required /></label>
+      <button id="go">Join and turn on mic</button>
+      <p id="joinError" role="alert"></p>
+    </form>
+    <main id="room" hidden>
+      <header>
+        <strong id="status" role="status">Connecting…</strong>
+        <span id="link"></span>
+        <button id="leave">Leave</button>
+      </header>
+      <ul id="channels"></ul>
+      <button id="sound" hidden>Tap to turn on sound</button>
+      <button id="ptt" disabled><b id="pttState">Hold to talk</b><span id="pttChannel"></span></button>
+    </main>
+  </body>
+</html>

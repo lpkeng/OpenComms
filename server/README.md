@@ -4,7 +4,7 @@
 |---|---|---|---|
 | Portal API | [portal-api](portal-api) | Python, FastAPI, SQLAlchemy, paho-mqtt | v0 |
 | Portal web app | [portal-web](portal-web) | React, Vite, TypeScript, Leaflet | v0 |
-| Media server | — | Go, Pion WebRTC, libopus | Not started |
+| Media relay and talk page | [media](media) | Node, werift WebRTC (prototype; Go + Pion planned) | Browser talk only |
 
 Licensed **AGPL-3.0-or-later** (see [LICENSE](../LICENSE)).
 
